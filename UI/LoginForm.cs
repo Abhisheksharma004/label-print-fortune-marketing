@@ -31,6 +31,7 @@ namespace LabelPrinterApp.UI
             btnLogin.Click += (s,e) => DoLogin();
 
             Controls.AddRange(new Control[]{lblU, txtUser, lblP, txtPass, btnLogin});
+            AcceptButton = btnLogin;
         }
 
         private void DoLogin()
@@ -46,7 +47,7 @@ namespace LabelPrinterApp.UI
             }
             else
             {
-                MessageBox.Show("Invalid credentials (admin/admin).");
+                MessageBox.Show("Invalid username or password.", "Login Failed", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
         }
     }

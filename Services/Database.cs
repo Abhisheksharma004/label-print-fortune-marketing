@@ -122,8 +122,9 @@ namespace LabelPrinterApp.Services
                 // Column already exists, ignore the error
             }
 
-            // Ensure a recoverable admin login always exists.
+            // Ensure a recoverable admin login and print-only user login always exist.
             EnsureDefaultAdminUser(conn);
+            EnsureDefaultPrintUser(conn);
 
             if (firstTime)
             {
@@ -163,6 +164,18 @@ namespace LabelPrinterApp.Services
                 SELECT 'admin', 'admin'
                 WHERE NOT EXISTS (
                     SELECT 1 FROM users WHERE LOWER(username)='admin'
+                );";
+            insertCmd.ExecuteNonQuery();
+        }
+
+        private static void EnsureDefaultPrintUser(SqliteConnection conn)
+        {
+            using var insertCmd = conn.CreateCommand();
+            insertCmd.CommandText = @"
+                INSERT INTO users (username, password)
+                SELECT 'user', 'user'
+                WHERE NOT EXISTS (
+                    SELECT 1 FROM users WHERE LOWER(username)='user'
                 );";
             insertCmd.ExecuteNonQuery();
         }

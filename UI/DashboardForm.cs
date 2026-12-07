@@ -41,29 +41,44 @@ namespace LabelPrinterApp.UI
             tpMaster.Padding = new Padding(5);
             tpReports.Padding = new Padding(5);
 
+            bool isAdmin = string.Equals(username?.Trim(), "admin", StringComparison.OrdinalIgnoreCase);
+
             // Create form instances and keep references
-            designForm = new DesignForm(){ Dock = DockStyle.Fill };
-            printForm = new PrintForm(){ Dock = DockStyle.Fill };
-            masterForm = new MasterForm(){ Dock = DockStyle.Fill };
-            reportsForm = new ReportsForm(){ Dock = DockStyle.Fill };
-
-            // Set up communication between forms
-            designForm.DesignSaved += () => printForm.RefreshDesigns();
-            masterForm.MasterSaved += () => printForm.RefreshMasterItems();
-            printForm.PrintCompleted += () => reportsForm.RefreshLogs();
-
-            tpDesign.Controls.Add(designForm);
+            printForm = new PrintForm(isAdmin){ Dock = DockStyle.Fill };
             tpPrint.Controls.Add(printForm);
-            tpMaster.Controls.Add(masterForm);
-            tpReports.Controls.Add(reportsForm);
 
-            tabs.TabPages.Add(tpDesign);
-            tabs.TabPages.Add(tpPrint);
-            tabs.TabPages.Add(tpMaster);
-            tabs.TabPages.Add(tpReports);
+            if (isAdmin)
+            {
+                designForm = new DesignForm(){ Dock = DockStyle.Fill };
+                masterForm = new MasterForm(){ Dock = DockStyle.Fill };
+                reportsForm = new ReportsForm(){ Dock = DockStyle.Fill };
 
-            // Add password protection for Design Label tab (applies to ALL users including admin)
-            tabs.Selecting += OnTabSelecting;
+                // Set up communication between forms
+                designForm.DesignSaved += () => printForm.RefreshDesigns();
+                masterForm.MasterSaved += () => printForm.RefreshMasterItems();
+                printForm.PrintCompleted += () => reportsForm.RefreshLogs();
+
+                tpDesign.Controls.Add(designForm);
+                tpMaster.Controls.Add(masterForm);
+                tpReports.Controls.Add(reportsForm);
+
+                tabs.TabPages.Add(tpDesign);
+                tabs.TabPages.Add(tpPrint);
+                tabs.TabPages.Add(tpMaster);
+                tabs.TabPages.Add(tpReports);
+
+                // Add password protection for Design Label tab (applies to admin)
+                tabs.Selecting += OnTabSelecting;
+            }
+            else
+            {
+                designForm = null!;
+                masterForm = null!;
+                reportsForm = null!;
+
+                // Non-admin (e.g., "user") only sees the Print Label tab
+                tabs.TabPages.Add(tpPrint);
+            }
             
             // Add auto-reset when switching to Print Label tab
             tabs.SelectedIndexChanged += (s, e) => {
@@ -72,11 +87,11 @@ namespace LabelPrinterApp.UI
                     // Trigger auto-reset when switching to Print Label page
                     printForm.TriggerAutoReset();
                 }
-                else if (tabs.SelectedTab == tpMaster)
+                else if (isAdmin && tabs.SelectedTab == tpMaster)
                 {
                     masterForm.RefreshMasterList();
                 }
-                else if (tabs.SelectedTab == tpReports)
+                else if (isAdmin && tabs.SelectedTab == tpReports)
                 {
                     reportsForm.RefreshLogs();
                 }
@@ -84,30 +99,17 @@ namespace LabelPrinterApp.UI
 
             Controls.Add(tabs);
 
-            // Set default tab based on user
-            if (username.ToLower() == "admin")
-            {
-                // For admin user, open Print Label tab by default
-                tabs.SelectedTab = tpPrint;
-                
-                // Ensure print form is ready with latest designs
-                this.Load += (s, e) => {
-                    // Small delay to ensure UI is fully loaded, then refresh designs
-                    var timer = new System.Windows.Forms.Timer { Interval = 100 };
-                    timer.Tick += (ts, te) => {
-                        timer.Stop();
-                        printForm.RefreshDesigns(); // Make sure designs are loaded for admin
-                        printForm.FocusScanSerial();
-                    };
-                    timer.Start();
+            // Open Print Label tab by default for all users
+            tabs.SelectedTab = tpPrint;
+            this.Load += (s, e) => {
+                var timer = new System.Windows.Forms.Timer { Interval = 100 };
+                timer.Tick += (ts, te) => {
+                    timer.Stop();
+                    printForm.RefreshDesigns();
+                    printForm.FocusScanSerial();
                 };
-            }
-            else
-            {
-                // For other users, open Print Label tab by default (since Design Label requires password)
-                tabs.SelectedTab = tpPrint;
-                this.Shown += (s, e) => printForm.FocusScanSerial();
-            }
+                timer.Start();
+            };
         }
 
         private void OnTabSelecting(object? sender, TabControlCancelEventArgs e)

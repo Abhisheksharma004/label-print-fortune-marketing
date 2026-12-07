@@ -32,6 +32,7 @@ namespace LabelPrinterApp.UI
         private Button btnImport = null!;
         private Label lblTableStatus = null!;
         private readonly List<MasterSerialItem> _masterSerials = new List<MasterSerialItem>();
+        private readonly bool _isAdmin;
         private bool _hasMasterSerials => _masterSerials.Count > 0;
         private bool _suppressSelectionPreview = false;
         private bool _suppressScanTextChanged = false;
@@ -39,8 +40,9 @@ namespace LabelPrinterApp.UI
         private int previewRotationAngle = 0; // Default to 0 degrees (0, 90, 180, 270)
         private bool hasAutoReset = false; // Track if auto-reset has been performed
 
-        public PrintForm()
+        public PrintForm(bool isAdmin = true)
         {
+            _isAdmin = isAdmin;
             Dock = DockStyle.Fill;
             BackColor = Color.FromArgb(244, 246, 249);
             Font = new Font("Segoe UI", 9f, FontStyle.Regular);
@@ -359,10 +361,13 @@ namespace LabelPrinterApp.UI
             {
                 Text = "Import",
                 Dock = DockStyle.Right,
-                Width = 76
+                Width = 76,
+                Visible = _isAdmin,
+                Enabled = _isAdmin
             };
             StyleAccentButton(btnImport, AppInfo.BrandColors.PrimaryTeal);
-            btnImport.Click += BtnImport_Click;
+            if (_isAdmin)
+                btnImport.Click += BtnImport_Click;
 
             var tableToolTip = new ToolTip();
             tableToolTip.SetToolTip(btnImport, "Open Import Modal to import Serial No. & PSID for a Master model");
