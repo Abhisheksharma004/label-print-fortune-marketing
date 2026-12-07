@@ -12,7 +12,7 @@ namespace LabelPrinterApp.UI
 
         public LoginForm()
         {
-            Text = "Login - Siddharth Grease & Lubes Pvt. Ltd.";
+            Text = "Login - Fortune Marketting Pvt. Ltd.";
             Width = 320; Height = 200;
             StartPosition = FormStartPosition.CenterScreen;
             FormBorderStyle = FormBorderStyle.FixedDialog;

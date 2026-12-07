@@ -21,9 +21,8 @@ namespace LabelPrinterApp.UI
         private Button btnPreview;
         private Button btnPrint;
         private Button btnRefreshPrinters;
-        private Button btnTestPrint;
         private Label lblPrinterStatus;
-        private PictureBox pbPreview;
+        private HighQualityPreviewBox pbPreview;
         private Button btnRotateLeft;
         private Button btnRotateRight;
         private Button btnResetRotation;
@@ -31,11 +30,12 @@ namespace LabelPrinterApp.UI
         private Label lblLabelSize = new Label();
         private DataGridView dgvLabelTable = null!;
         private Button btnImport = null!;
-        private Button btnClearTable = null!;
         private Label lblTableStatus = null!;
-        private readonly List<SerialPsidItem> _importedItems = new List<SerialPsidItem>();
-        private bool _hasImportedData = false;
+        private readonly List<MasterSerialItem> _masterSerials = new List<MasterSerialItem>();
+        private bool _hasMasterSerials => _masterSerials.Count > 0;
         private bool _suppressSelectionPreview = false;
+        private bool _suppressScanTextChanged = false;
+        private readonly System.Windows.Forms.Timer _scanDebounceTimer = new System.Windows.Forms.Timer { Interval = 250 };
         private int previewRotationAngle = 0; // Default to 0 degrees (0, 90, 180, 270)
         private bool hasAutoReset = false; // Track if auto-reset has been performed
 
@@ -50,23 +50,22 @@ namespace LabelPrinterApp.UI
             var leftTable = new TableLayoutPanel
             {
                 Dock = DockStyle.Top,
-                Height = 265,
-                Padding = new Padding(12, 10, 12, 6),
-                ColumnCount = 4,
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                Padding = new Padding(12, 10, 12, 10),
+                ColumnCount = 3,
                 RowCount = 7,
                 BackColor = Color.White
             };
-            leftTable.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 100)); // label col
+            leftTable.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 96));  // label col
             leftTable.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));  // main input col
-            leftTable.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 78));  // button col
-            leftTable.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 88));  // button col
-            for (int i = 0; i < 6; i++) leftTable.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            leftTable.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            leftTable.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 76));  // refresh button col
+            for (int i = 0; i < 7; i++) leftTable.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
             var toolTip = new ToolTip();
 
             var lblDesign = new Label { Text = "Select Design:", Anchor = AnchorStyles.Left, AutoSize = true, ForeColor = AppInfo.BrandColors.DarkText, Margin = new Padding(0, 6, 4, 6) };
-            cboDesign = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Fill, Margin = new Padding(2, 4, 2, 4) };
+            cboDesign = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Fill, Margin = new Padding(0, 4, 0, 4) };
             cboDesign.SelectedIndexChanged += async (s,e)=> {
                 await UpdatePreviewAsync();
                 // Trigger auto-reset when design is selected
@@ -74,78 +73,102 @@ namespace LabelPrinterApp.UI
                 FocusScanSerial();
             };
             leftTable.Controls.Add(lblDesign, 0, 0);
-            leftTable.SetColumnSpan(cboDesign, 3);
+            leftTable.SetColumnSpan(cboDesign, 2);
             leftTable.Controls.Add(cboDesign, 1, 0);
 
             var lblMaster = new Label { Text = "Select Master:", Anchor = AnchorStyles.Left, AutoSize = true, ForeColor = AppInfo.BrandColors.DarkText, Margin = new Padding(0, 6, 4, 6) };
-            cboMaster = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Fill, Margin = new Padding(2, 4, 2, 4) };
-            cboMaster.SelectedIndexChanged += async (s, e) => {
-                await UpdatePreviewAsync();
-                AutoResetRotation();
-                FocusScanSerial();
-            };
+            cboMaster = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, DropDownWidth = 340, Dock = DockStyle.Fill, Margin = new Padding(0, 4, 0, 4) };
+            cboMaster.SelectedIndexChanged += OnMasterSelectedAsync;
             toolTip.SetToolTip(cboMaster, "Select a saved Master record to populate {MODEL_NAME}, {TYPE}, {MAKE_COUNTRY}, {WEBSITE}, {COMPANY}, {PN}, {FW}, {RATED}, and {WARRANTY}.");
             leftTable.Controls.Add(lblMaster, 0, 1);
-            leftTable.SetColumnSpan(cboMaster, 3);
+            leftTable.SetColumnSpan(cboMaster, 2);
             leftTable.Controls.Add(cboMaster, 1, 1);
 
             var lblPrinter = new Label { Text = "Select Printer:", Anchor = AnchorStyles.Left, AutoSize = true, ForeColor = AppInfo.BrandColors.DarkText, Margin = new Padding(0, 6, 4, 6) };
-            cboPrinter = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Fill, Margin = new Padding(2, 4, 4, 4) };
-            btnRefreshPrinters = new Button { Text = "Refresh", Dock = DockStyle.Fill, Height = 28, Margin = new Padding(2, 3, 2, 3) };
+            cboPrinter = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, DropDownWidth = 340, Dock = DockStyle.Fill, Margin = new Padding(0, 4, 6, 4) };
+            btnRefreshPrinters = new Button { Text = "Refresh", Dock = DockStyle.Fill, Height = 25, Margin = new Padding(0, 3, 0, 3) };
             StyleSecondaryButton(btnRefreshPrinters);
             btnRefreshPrinters.Click += (s,e) => { LoadPrinters(); FocusScanSerial(); };
             leftTable.Controls.Add(lblPrinter, 0, 2);
-            leftTable.SetColumnSpan(cboPrinter, 2);
             leftTable.Controls.Add(cboPrinter, 1, 2);
-            leftTable.Controls.Add(btnRefreshPrinters, 3, 2);
+            leftTable.Controls.Add(btnRefreshPrinters, 2, 2);
 
-            lblPrinterStatus = new Label { Text = "Loading printers...", ForeColor = AppInfo.BrandColors.SecondaryBlue, AutoSize = true, Anchor = AnchorStyles.Left, Font = new Font("Segoe UI", 8.25f), Margin = new Padding(0, 0, 0, 6) };
-            leftTable.SetColumnSpan(lblPrinterStatus, 4);
-            leftTable.Controls.Add(lblPrinterStatus, 0, 3);
+            lblPrinterStatus = new Label
+            {
+                Text = "Loading printers...",
+                ForeColor = AppInfo.BrandColors.SecondaryBlue,
+                AutoSize = true,
+                MaximumSize = new Size(255, 0),
+                Anchor = AnchorStyles.Left,
+                Font = new Font("Segoe UI", 8f),
+                Margin = new Padding(0, 0, 0, 6)
+            };
+            leftTable.SetColumnSpan(lblPrinterStatus, 2);
+            leftTable.Controls.Add(lblPrinterStatus, 1, 3);
 
-            var lblScanSerial = new Label { Text = "Scan Serial:", Anchor = AnchorStyles.Left, AutoSize = true, ForeColor = AppInfo.BrandColors.DarkText, Margin = new Padding(0, 6, 4, 6) };
+            var lblScanSerial = new Label { Text = "Scan Serial:", Anchor = AnchorStyles.Left, AutoSize = true, ForeColor = AppInfo.BrandColors.DarkText, Margin = new Padding(0, 7, 4, 6) };
             txtScanSerial = new TextBox
             {
                 PlaceholderText = "Scan or enter serial number...",
                 Dock = DockStyle.Fill,
-                Margin = new Padding(2, 4, 2, 4)
+                Font = new Font("Segoe UI", 9.5f),
+                Margin = new Padding(0, 4, 0, 6)
             };
-            toolTip.SetToolTip(txtScanSerial, "Scan or enter a serial number.");
+            _scanDebounceTimer.Tick += async (s, e) => {
+                _scanDebounceTimer.Stop();
+                await ApplyScannedSerialAsync(showErrorPopup: false);
+            };
+            txtScanSerial.TextChanged += (s, e) => {
+                if (_suppressScanTextChanged) return;
+                _scanDebounceTimer.Stop();
+                _scanDebounceTimer.Start();
+            };
+            txtScanSerial.KeyDown += async (s, e) => {
+                if (e.KeyCode == Keys.Enter)
+                {
+                    e.SuppressKeyPress = true;
+                    _scanDebounceTimer.Stop();
+                    if (!string.IsNullOrWhiteSpace(txtScanSerial.Text))
+                    {
+                        await ExecutePrintAsync();
+                    }
+                    else
+                    {
+                        FocusScanSerial();
+                    }
+                }
+            };
+            toolTip.SetToolTip(txtScanSerial, "Scan or enter a serial number and press Enter to auto-print.");
             leftTable.Controls.Add(lblScanSerial, 0, 4);
-            leftTable.SetColumnSpan(txtScanSerial, 3);
+            leftTable.SetColumnSpan(txtScanSerial, 2);
             leftTable.Controls.Add(txtScanSerial, 1, 4);
 
             var buttonRow = new TableLayoutPanel
             {
                 Dock = DockStyle.Fill,
-                ColumnCount = 3,
+                ColumnCount = 2,
                 RowCount = 1,
-                Height = 40,
+                Height = 36,
                 Margin = new Padding(0, 8, 0, 4)
             };
-            buttonRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33.33f));
-            buttonRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33.34f));
-            buttonRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33.33f));
+            buttonRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 48f));
+            buttonRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 52f));
             buttonRow.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
 
-            btnPreview = new Button { Text = "Preview", Dock = DockStyle.Fill, Margin = new Padding(0, 0, 4, 0) };
+            btnPreview = new Button { Text = "Preview", Dock = DockStyle.Fill, Margin = new Padding(0, 0, 5, 0) };
             StyleAccentButton(btnPreview, AppInfo.BrandColors.SecondaryBlue);
             btnPreview.Click += async (s,e)=> {
                 await UpdatePreviewAsync();
                 AutoResetRotation(); // Auto-reset when preview button is clicked
                 FocusScanSerial();
             };
-            btnPrint = new Button { Text = "Print", Dock = DockStyle.Fill, Margin = new Padding(2, 0, 2, 0) };
+            btnPrint = new Button { Text = "Print", Dock = DockStyle.Fill, Margin = new Padding(5, 0, 0, 0) };
             StyleAccentButton(btnPrint, AppInfo.BrandColors.PrimaryTeal);
             btnPrint.Click += BtnPrint_Click;
-            btnTestPrint = new Button { Text = "Test Printer", Dock = DockStyle.Fill, Margin = new Padding(4, 0, 0, 0) };
-            StyleSecondaryButton(btnTestPrint);
-            btnTestPrint.Click += BtnTestPrint_Click;
             buttonRow.Controls.Add(btnPreview, 0, 0);
             buttonRow.Controls.Add(btnPrint, 1, 0);
-            buttonRow.Controls.Add(btnTestPrint, 2, 0);
 
-            leftTable.SetColumnSpan(buttonRow, 4);
+            leftTable.SetColumnSpan(buttonRow, 3);
             leftTable.Controls.Add(buttonRow, 0, 5);
 
             lblLabelSize.Text = "Label Size: —";
@@ -153,15 +176,15 @@ namespace LabelPrinterApp.UI
             lblLabelSize.Font = new Font("Segoe UI", 8.5f, FontStyle.Regular);
             lblLabelSize.AutoSize = true;
             lblLabelSize.Anchor = AnchorStyles.Left;
-            lblLabelSize.Margin = new Padding(0, 6, 0, 2);
-            leftTable.SetColumnSpan(lblLabelSize, 4);
+            lblLabelSize.Margin = new Padding(0, 6, 0, 0);
+            leftTable.SetColumnSpan(lblLabelSize, 3);
             leftTable.Controls.Add(lblLabelSize, 0, 6);
 
             // Create a card container for the left side that contains header, form table, and logo
             var leftContainer = new Panel
             {
                 Dock = DockStyle.Left,
-                Width = 445,
+                Width = 385,
                 BackColor = Color.White,
                 BorderStyle = BorderStyle.FixedSingle
             };
@@ -208,7 +231,7 @@ namespace LabelPrinterApp.UI
                 Text = "Label Preview",
                 Left = 10,
                 Top = 5,
-                Width = 100,
+                Width = 90,
                 Height = 30,
                 TextAlign = ContentAlignment.MiddleLeft,
                 Font = new Font("Segoe UI", 9.5f, FontStyle.Bold),
@@ -219,9 +242,9 @@ namespace LabelPrinterApp.UI
             btnRotateLeft = new Button 
             { 
                 Text = "↶ 90°", 
-                Width = 64, 
+                Width = 58, 
                 Height = 28, 
-                Left = 114,
+                Left = 102,
                 Top = 6
             };
             StyleSecondaryButton(btnRotateLeft);
@@ -230,9 +253,9 @@ namespace LabelPrinterApp.UI
             btnRotateRight = new Button 
             { 
                 Text = "↷ 90°", 
-                Width = 64, 
+                Width = 58, 
                 Height = 28, 
-                Left = 184,
+                Left = 164,
                 Top = 6
             };
             StyleSecondaryButton(btnRotateRight);
@@ -241,9 +264,9 @@ namespace LabelPrinterApp.UI
             btnResetRotation = new Button 
             { 
                 Text = "Reset", 
-                Width = 58, 
+                Width = 52, 
                 Height = 28, 
-                Left = 254,
+                Left = 226,
                 Top = 6
             };
             StyleSecondaryButton(btnResetRotation);
@@ -253,9 +276,9 @@ namespace LabelPrinterApp.UI
             lblRotationAngle = new Label
             {
                 Text = "0°", // Default display shows 0 degrees
-                Width = 42,
+                Width = 34,
                 Height = 28,
-                Left = 318,
+                Left = 282,
                 Top = 6,
                 TextAlign = ContentAlignment.MiddleLeft,
                 Font = new Font("Segoe UI", 9f, FontStyle.Bold),
@@ -278,26 +301,22 @@ namespace LabelPrinterApp.UI
             
             var previewPanel = new Panel { 
                 Dock = DockStyle.Fill, 
-                BackColor = Color.FromArgb(248, 250, 252), 
-                Padding = new Padding(12),
+                BackColor = Color.FromArgb(241, 245, 249), 
+                Padding = new Padding(8),
                 AutoScroll = false
             };
-            pbPreview = new PictureBox 
+            pbPreview = new HighQualityPreviewBox 
             { 
                 Dock = DockStyle.Fill,
-                SizeMode = PictureBoxSizeMode.Zoom,  // Maintains aspect ratio and fills preview card
-                BorderStyle = BorderStyle.FixedSingle, 
-                BackColor = Color.White
+                BackColor = Color.FromArgb(241, 245, 249),
+                Cursor = Cursors.Hand
             };
+            var previewZoomTip = new ToolTip();
+            previewZoomTip.SetToolTip(pbPreview, "Double-click to view full-size label preview");
+            pbPreview.DoubleClick += (s, e) => ShowFullSizePreview();
             
             // Add resize handler for better preview fitting
-            previewPanel.Resize += (s, e) => {
-                if (pbPreview.Image != null)
-                {
-                    pbPreview.Refresh();
-                    pbPreview.Invalidate();
-                }
-            };
+            previewPanel.Resize += (s, e) => pbPreview.Invalidate();
             previewPanel.Controls.Add(pbPreview);
             
             var previewContainer = new Panel
@@ -336,36 +355,20 @@ namespace LabelPrinterApp.UI
                 ForeColor = AppInfo.BrandColors.DarkText
             };
 
-            btnClearTable = new Button
-            {
-                Text = "Reset",
-                Dock = DockStyle.Right,
-                Width = 56,
-                Margin = new Padding(4, 0, 0, 0),
-                Enabled = false
-            };
-            StyleSecondaryButton(btnClearTable);
-            btnClearTable.Click += BtnClearTable_Click;
-
             btnImport = new Button
             {
                 Text = "Import",
                 Dock = DockStyle.Right,
-                Width = 72
+                Width = 76
             };
             StyleAccentButton(btnImport, AppInfo.BrandColors.PrimaryTeal);
             btnImport.Click += BtnImport_Click;
 
-            var btnSpacer = new Panel { Dock = DockStyle.Right, Width = 6, BackColor = Color.Transparent };
-
             var tableToolTip = new ToolTip();
-            tableToolTip.SetToolTip(btnImport, "Import Serial No. & PSID from Excel (.xlsx) or CSV (.csv)");
-            tableToolTip.SetToolTip(btnClearTable, "Clear imported data and restore sample rows");
+            tableToolTip.SetToolTip(btnImport, "Open Import Modal to import Serial No. & PSID for a Master model");
 
             tableHeader.Controls.Add(lblTableTitle);
             tableHeader.Controls.Add(btnImport);
-            tableHeader.Controls.Add(btnSpacer);
-            tableHeader.Controls.Add(btnClearTable);
             tableHeader.Controls.Add(CreateBottomDivider());
 
             var tableFooter = new Panel
@@ -383,7 +386,7 @@ namespace LabelPrinterApp.UI
             };
             lblTableStatus = new Label
             {
-                Text = "Sample data (5 rows) — Click Import for Excel/CSV",
+                Text = "Select a Master model or click Import",
                 Dock = DockStyle.Fill,
                 TextAlign = ContentAlignment.MiddleLeft,
                 Font = new Font("Segoe UI", 8.25f, FontStyle.Regular),
@@ -400,7 +403,7 @@ namespace LabelPrinterApp.UI
             };
             dgvLabelTable = CreateThreeColumnTable();
             dgvLabelTable.SelectionChanged += async (s, e) => {
-                if (!_suppressSelectionPreview && _hasImportedData && dgvLabelTable.SelectedRows.Count > 0)
+                if (!_suppressSelectionPreview && _hasMasterSerials && dgvLabelTable.SelectedRows.Count > 0)
                 {
                     await UpdatePreviewAsync();
                     AutoResetRotation();
@@ -419,8 +422,8 @@ namespace LabelPrinterApp.UI
                 RowCount = 1,
                 BackColor = Color.Transparent
             };
-            rightSplit.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 54f));
-            rightSplit.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 46f));
+            rightSplit.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 44f));
+            rightSplit.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 56f));
             rightSplit.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
             rightSplit.Controls.Add(previewContainer, 0, 0);
             rightSplit.Controls.Add(tableContainer, 1, 0);
@@ -436,10 +439,11 @@ namespace LabelPrinterApp.UI
             
             // Ensure auto-reset is triggered and table starts unselected after initial load
             this.Load += (s, e) => {
-                dgvLabelTable.ClearSelection();
+                ClearTableSelection();
                 var timer = new System.Windows.Forms.Timer { Interval = 200 };
                 timer.Tick += (ts, te) => {
                     timer.Stop();
+                    ClearTableSelection();
                     AutoResetRotation(); // Trigger initial auto-reset
                     FocusScanSerial();
                 };
@@ -538,9 +542,26 @@ namespace LabelPrinterApp.UI
             LoadMasterItems();
         }
 
-        private void LoadMasterItems()
+        private async void OnMasterSelectedAsync(object? sender, EventArgs e)
         {
-            int? selectedId = (cboMaster.SelectedItem as MasterOption)?.Item?.Id;
+            LoadMasterSerialsForSelectedModel();
+            if (!string.IsNullOrWhiteSpace(txtScanSerial.Text))
+            {
+                await ApplyScannedSerialAsync();
+            }
+            else
+            {
+                await UpdatePreviewAsync();
+                AutoResetRotation();
+            }
+            FocusScanSerial();
+        }
+
+        private void LoadMasterItems(int? selectMasterId = null)
+        {
+            int? selectedId = selectMasterId ?? (cboMaster.SelectedItem as MasterOption)?.Item?.Id;
+
+            cboMaster.SelectedIndexChanged -= OnMasterSelectedAsync;
             cboMaster.Items.Clear();
             cboMaster.Items.Add(new MasterOption(null));
             foreach (var m in Database.GetMasterItems())
@@ -561,6 +582,68 @@ namespace LabelPrinterApp.UI
                 }
             }
             cboMaster.SelectedIndex = idx;
+            cboMaster.SelectedIndexChanged += OnMasterSelectedAsync;
+
+            LoadMasterSerialsForSelectedModel();
+        }
+
+        private void LoadMasterSerialsForSelectedModel()
+        {
+            var master = SelectedMasterItem;
+            _masterSerials.Clear();
+
+            _suppressSelectionPreview = true;
+            dgvLabelTable.Rows.Clear();
+
+            if (master == null)
+            {
+                dgvLabelTable.ClearSelection();
+                lblTableStatus.Text = "Select a Master model or click Import";
+                lblTableStatus.ForeColor = AppInfo.BrandColors.LightGray;
+            }
+            else
+            {
+                var rows = Database.GetMasterSerials(master.Id, onlyPending: true);
+                _masterSerials.AddRange(rows);
+                for (int i = 0; i < _masterSerials.Count; i++)
+                {
+                    dgvLabelTable.Rows.Add((i + 1).ToString(), _masterSerials[i].SerialNo, _masterSerials[i].Psid);
+                }
+
+                if (_masterSerials.Count > 0)
+                {
+                    dgvLabelTable.ClearSelection();
+                    if (dgvLabelTable.CurrentCell != null)
+                        dgvLabelTable.CurrentCell = null;
+                    lblTableStatus.Text = $"{_masterSerials.Count} pending rows for {master.ModelName}";
+                    lblTableStatus.ForeColor = AppInfo.BrandColors.PrimaryTeal;
+                }
+                else if (Database.HasAnyMasterSerials(master.Id))
+                {
+                    lblTableStatus.Text = $"All imported serials printed for {master.ModelName}";
+                    lblTableStatus.ForeColor = AppInfo.BrandColors.PrimaryTeal;
+                }
+                else
+                {
+                    lblTableStatus.Text = $"No Serial/PSID imported for {master.ModelName} yet";
+                    lblTableStatus.ForeColor = AppInfo.BrandColors.LightGray;
+                }
+            }
+
+            _suppressSelectionPreview = false;
+            if (IsHandleCreated)
+            {
+                BeginInvoke(new Action(ClearTableSelection));
+            }
+        }
+
+        private void ClearTableSelection()
+        {
+            _suppressSelectionPreview = true;
+            dgvLabelTable.ClearSelection();
+            if (dgvLabelTable.CurrentCell != null)
+                dgvLabelTable.CurrentCell = null;
+            _suppressSelectionPreview = false;
         }
 
         private class MasterOption
@@ -587,30 +670,29 @@ namespace LabelPrinterApp.UI
             
             if (SelectedDesignId == 0) 
             {
-                pbPreview.Image?.Dispose();
-                pbPreview.Tag = null; // Clear stored original image
-                pbPreview.Image = CreateNoPreviewImage();
+                SetPreviewImage(CreateNoPreviewImage());
                 lblLabelSize.Text = "Label Size: —";
                 lblLabelSize.ForeColor = Color.DarkSlateGray;
                 return;
             }
             
-            int fallbackStart = Database.GetLastPrintedSerial(SelectedDesignId) + 1;
+            long fallbackStart = Database.GetLastPrintedSerial(SelectedDesignId) + 1;
             var prnTemplate = Database.GetPrnByDesignId(SelectedDesignId);
             
             var customDate = DateTime.Now;
-            var activeRow = GetSelectedImportedItem();
+            var activeRow = GetSelectedMasterSerial();
             var masterItem = SelectedMasterItem;
             var scannedSerial = txtScanSerial.Text.Trim();
             string prn;
             if (activeRow != null)
             {
-                int rowSerial = ParseSerialNumber(activeRow.SerialNo, fallbackStart);
-                prn = ShortcutCodeService.ReplaceShortcutCodes(prnTemplate, rowSerial, customDate, null, activeRow.Psid, activeRow.SerialNo, activeRow.Psid, activeRow.SlNo, masterItem);
+                long rowSerial = ParseSerialNumber(activeRow.SerialNo, fallbackStart);
+                string slNo = (dgvLabelTable.SelectedRows.Count > 0 ? dgvLabelTable.SelectedRows[0].Index + 1 : 1).ToString();
+                prn = ShortcutCodeService.ReplaceShortcutCodes(prnTemplate, rowSerial, customDate, null, activeRow.Psid, activeRow.SerialNo, activeRow.Psid, slNo, masterItem);
             }
             else if (!string.IsNullOrWhiteSpace(scannedSerial))
             {
-                int rowSerial = ParseSerialNumber(scannedSerial, fallbackStart);
+                long rowSerial = ParseSerialNumber(scannedSerial, fallbackStart);
                 prn = ShortcutCodeService.ReplaceShortcutCodes(prnTemplate, rowSerial, customDate, null, null, scannedSerial, null, null, masterItem);
             }
             else
@@ -618,20 +700,25 @@ namespace LabelPrinterApp.UI
                 prn = ShortcutCodeService.ReplaceShortcutCodes(prnTemplate, fallbackStart, customDate, null, null, null, null, null, masterItem);
             }
             
+            await RenderPrnPreviewAsync(prn);
+        }
+
+        private async Task RenderPrnPreviewAsync(string prn)
+        {
+            if (SelectedDesignId == 0) return;
+
             var size = Database.GetDesignSize(SelectedDesignId);
+            var (renderW, renderH) = GetEffectiveZplDimensions(prn, size.w, size.h, size.d);
             double wMm = Math.Round(size.w * 25.4, 1);
             double hMm = Math.Round(size.h * 25.4, 1);
             lblLabelSize.Text = $"Label Size: {wMm} mm × {hMm} mm  ({size.w:F1}\" × {size.h:F1}\")";
             lblLabelSize.ForeColor = Color.DarkGreen;
-            System.Drawing.Image? img = null;
 
             // First, try to use uploaded preview image
             var previewPath = Database.GetDesignPreviewPath(SelectedDesignId);
             if (!string.IsNullOrWhiteSpace(previewPath) && System.IO.File.Exists(previewPath))
             {
-                pbPreview.Image?.Dispose();
-                pbPreview.Tag = null; // Clear stored original image
-                pbPreview.Image = FileHelper.LoadImageSafely(previewPath);
+                SetPreviewImage(FileHelper.LoadImageSafely(previewPath));
                 return;
             }
 
@@ -641,12 +728,10 @@ namespace LabelPrinterApp.UI
             {
                 try
                 {
-                    img = await PreviewService.RenderZplToImageAsync(prn, size.w, size.h, size.d);
+                    var img = await PreviewService.RenderZplToImageAsync(prn, renderW, renderH, size.d);
                     if (img != null)
                     {
-                        pbPreview.Image?.Dispose();
-                        pbPreview.Tag = null; // Clear stored original image
-                        pbPreview.Image = img;
+                        SetPreviewImage(img);
                         return;
                     }
                 }
@@ -658,9 +743,7 @@ namespace LabelPrinterApp.UI
             }
 
             // Fallback: Create a better-formatted text preview
-            pbPreview.Image?.Dispose();
-            pbPreview.Tag = null; // Clear stored original image
-            pbPreview.Image = CreateFormattedPreview(prn, type);
+            SetPreviewImage(CreateFormattedPreview(prn, type));
             
             // Apply the default rotation to the newly loaded preview
             ApplyRotationToPreview();
@@ -816,10 +899,23 @@ namespace LabelPrinterApp.UI
             return formatted.ToString();
         }
 
-        private void BtnPrint_Click(object? sender, EventArgs e)
+        private async void BtnPrint_Click(object? sender, EventArgs e)
+        {
+            await ExecutePrintAsync();
+        }
+
+        private void ClearScanSerialSilently()
+        {
+            _scanDebounceTimer.Stop();
+            _suppressScanTextChanged = true;
+            txtScanSerial.Clear();
+            _suppressScanTextChanged = false;
+        }
+
+        private async Task ExecutePrintAsync()
         {
             if (SelectedDesignId == 0) { MessageBox.Show("Select a design"); return; }
-            int start = Database.GetLastPrintedSerial(SelectedDesignId) + 1;
+            long start = Database.GetLastPrintedSerial(SelectedDesignId) + 1;
             
             string selectedPrinter = cboPrinter.SelectedItem?.ToString() ?? "";
             if (string.IsNullOrEmpty(selectedPrinter) || selectedPrinter.Contains("No printers found") || selectedPrinter.Contains("Error loading printers"))
@@ -836,32 +932,86 @@ namespace LabelPrinterApp.UI
             
             try
             {
-                if (_hasImportedData && _importedItems.Count > 0)
+                if (masterItem != null && Database.HasAnyMasterSerials(masterItem.Id))
                 {
-                    int printedCount = 0;
-                    for (int i = 0; i < _importedItems.Count; i++)
+                    if (string.IsNullOrWhiteSpace(scannedSerial))
                     {
-                        var item = _importedItems[i];
-                        int serial = ParseSerialNumber(item.SerialNo, start + i);
-                        var prn = ShortcutCodeService.ReplaceShortcutCodes(
-                            prnTemplate, serial, customDate, null, item.Psid,
-                            item.SerialNo, item.Psid, item.SlNo, masterItem);
-
-                        var ok = PrintingService.PrintRaw(selectedPrinter, prn);
-                        if (!ok)
-                        {
-                            MessageBox.Show($"Failed to print row {item.SlNo} (Serial: {item.SerialNo}). Stopping print job.");
-                            return;
-                        }
-                        Database.LogPrintedSerial(SelectedDesignId, serial, false, null, item.Psid);
-                        printedCount++;
+                        MessageBox.Show("Please scan or enter a Serial Number in 'Scan Serial' before printing.",
+                            "Scan Serial Required", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        FocusScanSerial();
+                        return;
                     }
-                    MessageBox.Show($"Successfully printed {printedCount} imported labels to printer '{selectedPrinter}'\nDate: {customDate:dd/MM/yyyy}");
+
+                    var dbRecord = Database.FindMasterSerial(masterItem.Id, scannedSerial);
+                    if (dbRecord == null)
+                    {
+                        lblTableStatus.Text = $"Serial '{scannedSerial}' not found in {masterItem.ModelName} list";
+                        lblTableStatus.ForeColor = Color.FromArgb(180, 83, 9);
+                        MessageBox.Show($"Serial '{scannedSerial}' is not found in '{masterItem.ModelName}' list.",
+                            "Serial Not Found", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        FocusScanSerial();
+                        return;
+                    }
+
+                    if (dbRecord.IsPrinted)
+                    {
+                        ClearScanSerialSilently();
+                        ClearTableSelection();
+                        lblTableStatus.Text = $"Duplicate! Serial '{dbRecord.SerialNo}' already printed";
+                        lblTableStatus.ForeColor = Color.DarkRed;
+                        MessageBox.Show(
+                            $"Duplicate Print Blocked!\n\nSerial '{dbRecord.SerialNo}' (PSID: {dbRecord.Psid}) has already been printed for '{masterItem.ModelName}'.",
+                            "Duplicate Serial Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        FocusScanSerial();
+                        return;
+                    }
+
+                    int pendingIdx = _masterSerials.FindIndex(x => x.Id == dbRecord.Id);
+                    string slNo = (pendingIdx >= 0 ? pendingIdx + 1 : 1).ToString();
+                    long serial = ParseSerialNumber(dbRecord.SerialNo, start);
+
+                    var prn = ShortcutCodeService.ReplaceShortcutCodes(
+                        prnTemplate, serial, customDate, null, dbRecord.Psid,
+                        dbRecord.SerialNo, dbRecord.Psid, slNo, masterItem);
+
+                    var ok = PrintingService.PrintRaw(selectedPrinter, prn);
+                    if (!ok)
+                    {
+                        MessageBox.Show($"Failed to print Serial '{dbRecord.SerialNo}'.");
+                        return;
+                    }
+
+                    Database.MarkMasterSerialPrinted(dbRecord.Id);
+                    Database.LogPrintedSerial(SelectedDesignId, serial, false, null, dbRecord.Psid, masterItem.Id);
+
+                    ClearScanSerialSilently();
+                    LoadMasterSerialsForSelectedModel();
+                    lblTableStatus.Text = $"Printed: {dbRecord.SerialNo} ({_masterSerials.Count} pending left)";
+                    lblTableStatus.ForeColor = AppInfo.BrandColors.PrimaryTeal;
+                    PrintCompleted?.Invoke();
+                    FocusScanSerial();
+
+                    await RenderPrnPreviewAsync(prn);
+                    AutoResetRotation();
+                    FocusScanSerial();
                 }
                 else
                 {
-                    int serial = string.IsNullOrWhiteSpace(scannedSerial) ? start : ParseSerialNumber(scannedSerial, start);
+                    long serial = string.IsNullOrWhiteSpace(scannedSerial) ? start : ParseSerialNumber(scannedSerial, start);
                     string? serialOverride = string.IsNullOrWhiteSpace(scannedSerial) ? null : scannedSerial;
+
+                    if (!string.IsNullOrWhiteSpace(scannedSerial) && Database.IsSerialPrintedInLogs(SelectedDesignId, serial))
+                    {
+                        ClearScanSerialSilently();
+                        lblTableStatus.Text = $"Duplicate! Serial '{scannedSerial}' already printed";
+                        lblTableStatus.ForeColor = Color.DarkRed;
+                        MessageBox.Show(
+                            $"Duplicate Print Blocked!\n\nSerial '{scannedSerial}' has already been printed for this design.",
+                            "Duplicate Serial Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        FocusScanSerial();
+                        return;
+                    }
+
                     var prn = ShortcutCodeService.ReplaceShortcutCodes(prnTemplate, serial, customDate, null, null, serialOverride, null, null, masterItem);
                     var ok = PrintingService.PrintRaw(selectedPrinter, prn);
                     if (!ok)
@@ -869,55 +1019,26 @@ namespace LabelPrinterApp.UI
                         MessageBox.Show($"Failed to print label {serialOverride ?? serial.ToString()}. Stopping print job.");
                         return;
                     }
-                    Database.LogPrintedSerial(SelectedDesignId, serial, false, null, null);
-                    MessageBox.Show($"Successfully printed label {(serialOverride ?? serial.ToString())} to printer '{selectedPrinter}'\nDate: {customDate:dd/MM/yyyy}");
+                    Database.LogPrintedSerial(SelectedDesignId, serial, false, null, null, masterItem?.Id);
+
+                    if (!string.IsNullOrWhiteSpace(scannedSerial))
+                    {
+                        ClearScanSerialSilently();
+                        lblTableStatus.Text = $"Printed: {serialOverride}";
+                        lblTableStatus.ForeColor = AppInfo.BrandColors.PrimaryTeal;
+                    }
+                    PrintCompleted?.Invoke();
+                    FocusScanSerial();
+
+                    await RenderPrnPreviewAsync(prn);
+                    AutoResetRotation();
+                    FocusScanSerial();
                 }
-                
-                // Notify that printing is completed to refresh reports
-                PrintCompleted?.Invoke();
-                FocusScanSerial();
             }
             catch (Exception ex)
             {
                 MessageBox.Show($"Printing failed: {ex.Message}\n\nTip: Make sure the printer is online and properly configured for raw/direct printing.");
-            }
-        }
-
-        private void BtnTestPrint_Click(object? sender, EventArgs e)
-        {
-            string selectedPrinter = cboPrinter.SelectedItem?.ToString() ?? "";
-            if (string.IsNullOrEmpty(selectedPrinter) || selectedPrinter.Contains("No printers found") || selectedPrinter.Contains("Error loading printers"))
-            {
-                MessageBox.Show("Please select a valid printer first.");
-                return;
-            }
-
-            try
-            {
-                lblPrinterStatus.Text = "Testing printer...";
-                lblPrinterStatus.ForeColor = Color.Blue;
-                Application.DoEvents(); // Update UI
-
-                bool success = PrintingService.TestPrinter(selectedPrinter);
-                
-                if (success)
-                {
-                    lblPrinterStatus.Text = $"Test successful - {selectedPrinter} is ready";
-                    lblPrinterStatus.ForeColor = Color.Green;
-                    MessageBox.Show($"Test print sent successfully to '{selectedPrinter}'!\n\nIf you have a ZPL-compatible label printer, you should see a test label with 'Test Print' text.", "Test Print Success", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                }
-                else
-                {
-                    lblPrinterStatus.Text = $"Test failed - {selectedPrinter} may not support raw printing";
-                    lblPrinterStatus.ForeColor = Color.Orange;
-                    MessageBox.Show($"Test print failed on '{selectedPrinter}'.\n\nThis printer may not support raw/direct printing or may be offline.", "Test Print Failed", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                }
-            }
-            catch (Exception ex)
-            {
-                lblPrinterStatus.Text = $"Test error - {ex.Message}";
-                lblPrinterStatus.ForeColor = Color.Red;
-                MessageBox.Show($"Test print error: {ex.Message}", "Test Print Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                FocusScanSerial();
             }
         }
 
@@ -941,6 +1062,64 @@ namespace LabelPrinterApp.UI
             lblRotationAngle.Text = $"{previewRotationAngle}°";
         }
 
+        private void SetPreviewImage(Image? newImage)
+        {
+            var oldImage = pbPreview.Image;
+            var oldTag = pbPreview.Tag as Image;
+            pbPreview.Tag = null;
+            pbPreview.Image = newImage;
+
+            if (oldImage != null && !ReferenceEquals(oldImage, newImage))
+                oldImage.Dispose();
+            if (oldTag != null && !ReferenceEquals(oldTag, oldImage) && !ReferenceEquals(oldTag, newImage))
+                oldTag.Dispose();
+        }
+
+        private static (double widthInches, double heightInches) GetEffectiveZplDimensions(string prn, double defaultW, double defaultH, int dpmm)
+        {
+            double dotsPerInch = dpmm > 0 ? dpmm * 25.4 : 203.2;
+            double w = defaultW;
+            double h = defaultH;
+
+            foreach (var rawLine in prn.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                var line = rawLine.Trim();
+                if (line.StartsWith("^PW", StringComparison.OrdinalIgnoreCase) && int.TryParse(line.Substring(3), out int pwDots) && pwDots > 0)
+                {
+                    w = Math.Max(w, Math.Ceiling((pwDots / dotsPerInch) * 10.0) / 10.0);
+                }
+                else if (line.StartsWith("^LL", StringComparison.OrdinalIgnoreCase) && int.TryParse(line.Substring(3), out int llDots) && llDots > 0)
+                {
+                    h = Math.Max(h, Math.Ceiling((llDots / dotsPerInch) * 10.0) / 10.0);
+                }
+            }
+
+            return (w, h);
+        }
+
+        private void ShowFullSizePreview()
+        {
+            if (pbPreview.Image == null) return;
+
+            using var zoomForm = new Form
+            {
+                Text = "Label Preview (Full Size)",
+                Width = Math.Min(1100, Math.Max(600, pbPreview.Image.Width + 60)),
+                Height = Math.Min(750, Math.Max(420, pbPreview.Image.Height + 90)),
+                StartPosition = FormStartPosition.CenterParent,
+                BackColor = Color.FromArgb(241, 245, 249)
+            };
+
+            var fullPreview = new HighQualityPreviewBox
+            {
+                Dock = DockStyle.Fill,
+                BackColor = Color.FromArgb(241, 245, 249),
+                Image = pbPreview.Image
+            };
+            zoomForm.Controls.Add(fullPreview);
+            zoomForm.ShowDialog(this);
+        }
+
         private void ApplyRotationToPreview()
         {
             if (pbPreview.Image == null) return;
@@ -956,6 +1135,17 @@ namespace LabelPrinterApp.UI
                 // Get the original image (without rotation)
                 var originalImage = (Image)pbPreview.Tag;
 
+                if (previewRotationAngle == 0)
+                {
+                    if (!ReferenceEquals(pbPreview.Image, originalImage))
+                    {
+                        var oldImg = pbPreview.Image;
+                        pbPreview.Image = new Bitmap(originalImage);
+                        oldImg?.Dispose();
+                    }
+                    return;
+                }
+
                 // Create rotated image
                 var rotatedImage = RotateImage(originalImage, previewRotationAngle);
                 
@@ -964,7 +1154,7 @@ namespace LabelPrinterApp.UI
                 pbPreview.Image = rotatedImage;
                 
                 // Dispose old image if it's not the original
-                if (oldImage != originalImage)
+                if (!ReferenceEquals(oldImage, originalImage))
                 {
                     oldImage?.Dispose();
                 }
@@ -972,6 +1162,67 @@ namespace LabelPrinterApp.UI
             catch (Exception ex)
             {
                 MessageBox.Show($"Error rotating preview: {ex.Message}", "Rotation Error", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        }
+
+        private sealed class HighQualityPreviewBox : Control
+        {
+            private Image? _image;
+
+            [System.ComponentModel.Browsable(false)]
+            [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+            public Image? Image
+            {
+                get => _image;
+                set
+                {
+                    _image = value;
+                    Invalidate();
+                }
+            }
+
+            public HighQualityPreviewBox()
+            {
+                SetStyle(ControlStyles.AllPaintingInWmPaint |
+                         ControlStyles.UserPaint |
+                         ControlStyles.OptimizedDoubleBuffer |
+                         ControlStyles.ResizeRedraw, true);
+            }
+
+            protected override void OnPaint(PaintEventArgs e)
+            {
+                base.OnPaint(e);
+                e.Graphics.Clear(BackColor);
+
+                if (_image == null || ClientSize.Width <= 24 || ClientSize.Height <= 24)
+                    return;
+
+                int availW = ClientSize.Width - 24;
+                int availH = ClientSize.Height - 24;
+                float scale = Math.Min((float)availW / _image.Width, (float)availH / _image.Height);
+                int drawW = Math.Max(1, (int)Math.Round(_image.Width * scale));
+                int drawH = Math.Max(1, (int)Math.Round(_image.Height * scale));
+                int x = (ClientSize.Width - drawW) / 2;
+                int y = (ClientSize.Height - drawH) / 2;
+
+                var labelRect = new Rectangle(x, y, drawW, drawH);
+                var shadowRect = new Rectangle(x + 2, y + 2, drawW, drawH);
+
+                using (var shadowBrush = new SolidBrush(Color.FromArgb(215, 222, 231)))
+                {
+                    e.Graphics.FillRectangle(shadowBrush, shadowRect);
+                }
+                e.Graphics.FillRectangle(Brushes.White, labelRect);
+
+                e.Graphics.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+                e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.HighQuality;
+                e.Graphics.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
+                e.Graphics.DrawImage(_image, labelRect);
+
+                using (var borderPen = new Pen(Color.FromArgb(203, 213, 225), 1))
+                {
+                    e.Graphics.DrawRectangle(borderPen, labelRect);
+                }
             }
         }
 
@@ -1155,8 +1406,10 @@ namespace LabelPrinterApp.UI
                 SelectionMode = DataGridViewSelectionMode.FullRowSelect,
                 MultiSelect = false,
                 AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill,
+                AutoSizeRowsMode = DataGridViewAutoSizeRowsMode.AllCells,
+                ScrollBars = ScrollBars.Both,
                 EnableHeadersVisualStyles = false,
-                Font = new Font("Segoe UI", 9f, FontStyle.Regular)
+                Font = new Font("Segoe UI", 8.5f, FontStyle.Regular)
             };
 
             grid.ColumnHeadersDefaultCellStyle.BackColor = AppInfo.BrandColors.PrimaryTeal;
@@ -1165,19 +1418,24 @@ namespace LabelPrinterApp.UI
             grid.ColumnHeadersDefaultCellStyle.SelectionForeColor = Color.White;
             grid.ColumnHeadersDefaultCellStyle.Font = new Font("Segoe UI", 9f, FontStyle.Bold);
             grid.ColumnHeadersDefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleCenter;
+            grid.ColumnHeadersDefaultCellStyle.WrapMode = DataGridViewTriState.False;
             grid.ColumnHeadersHeight = 34;
 
             grid.DefaultCellStyle.ForeColor = AppInfo.BrandColors.DarkText;
             grid.DefaultCellStyle.SelectionBackColor = Color.FromArgb(224, 242, 241);
             grid.DefaultCellStyle.SelectionForeColor = AppInfo.BrandColors.DarkText;
-            grid.RowTemplate.Height = 30;
+            grid.DefaultCellStyle.WrapMode = DataGridViewTriState.True;
+            grid.DefaultCellStyle.Padding = new Padding(3, 5, 3, 5);
+            grid.RowTemplate.MinimumHeight = 28;
             grid.AlternatingRowsDefaultCellStyle.BackColor = AppInfo.BrandColors.BackgroundLight;
 
             var colSlNo = new DataGridViewTextBoxColumn
             {
                 Name = "SlNo",
                 HeaderText = "Sl No.",
-                FillWeight = 22,
+                AutoSizeMode = DataGridViewAutoSizeColumnMode.None,
+                Width = 56,
+                MinimumWidth = 52,
                 SortMode = DataGridViewColumnSortMode.NotSortable
             };
             colSlNo.DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleCenter;
@@ -1186,7 +1444,8 @@ namespace LabelPrinterApp.UI
             {
                 Name = "SerialNo",
                 HeaderText = "Serial No.",
-                FillWeight = 39,
+                FillWeight = 32,
+                MinimumWidth = 108,
                 SortMode = DataGridViewColumnSortMode.NotSortable
             };
             colSerialNo.DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleCenter;
@@ -1195,117 +1454,168 @@ namespace LabelPrinterApp.UI
             {
                 Name = "Psid",
                 HeaderText = "PSID",
-                FillWeight = 39,
+                FillWeight = 68,
+                MinimumWidth = 220,
                 SortMode = DataGridViewColumnSortMode.NotSortable
             };
             colPsid.DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleCenter;
 
             grid.Columns.AddRange(new DataGridViewColumn[] { colSlNo, colSerialNo, colPsid });
 
-            // Populate dummy rows
-            PopulateSampleRows(grid);
-
             return grid;
         }
 
         private async void BtnImport_Click(object? sender, EventArgs e)
         {
-            using var ofd = new OpenFileDialog
-            {
-                Title = "Import Serial / PSID List",
-                Filter = "Excel & CSV Files (*.xlsx;*.csv)|*.xlsx;*.csv|Excel Files (*.xlsx)|*.xlsx|CSV Files (*.csv)|*.csv|All Files (*.*)|*.*"
-            };
-
-            if (ofd.ShowDialog() != DialogResult.OK)
+            using var modal = new ImportSerialModal(SelectedMasterItem?.Id);
+            if (modal.ShowDialog(this) != DialogResult.OK)
                 return;
 
-            try
-            {
-                var items = ImportService.ImportFromFile(ofd.FileName);
-                _importedItems.Clear();
-                _importedItems.AddRange(items);
-                _hasImportedData = true;
-
-                _suppressSelectionPreview = true;
-                dgvLabelTable.Rows.Clear();
-                foreach (var item in _importedItems)
-                {
-                    dgvLabelTable.Rows.Add(item.SlNo, item.SerialNo, item.Psid);
-                }
-                if (dgvLabelTable.Rows.Count > 0)
-                {
-                    dgvLabelTable.Rows[0].Selected = true;
-                }
-                _suppressSelectionPreview = false;
-
-                btnClearTable.Enabled = true;
-                lblTableStatus.Text = $"{_importedItems.Count} rows imported from {Path.GetFileName(ofd.FileName)}";
-                lblTableStatus.ForeColor = AppInfo.BrandColors.PrimaryTeal;
-
-                await UpdatePreviewAsync();
-                AutoResetRotation();
-
-                MessageBox.Show($"Imported {_importedItems.Count} rows from '{Path.GetFileName(ofd.FileName)}'.", "Import Successful",
-                    MessageBoxButtons.OK, MessageBoxIcon.Information);
-                FocusScanSerial();
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show($"Import failed: {ex.Message}", "Import Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-            }
-        }
-
-        private async void BtnClearTable_Click(object? sender, EventArgs e)
-        {
-            _importedItems.Clear();
-            _hasImportedData = false;
-
-            _suppressSelectionPreview = true;
-            dgvLabelTable.Rows.Clear();
-            PopulateSampleRows(dgvLabelTable);
-            dgvLabelTable.ClearSelection();
-            _suppressSelectionPreview = false;
-
-            btnClearTable.Enabled = false;
-            lblTableStatus.Text = "Sample data (5 rows) — Click Import for Excel/CSV";
-            lblTableStatus.ForeColor = AppInfo.BrandColors.LightGray;
+            LoadMasterItems(modal.SelectedMasterItemId);
+            lblTableStatus.Text = $"{modal.InsertedCount} imported ({modal.SkippedCount} duplicates skipped) for {modal.SelectedModelName}";
+            lblTableStatus.ForeColor = AppInfo.BrandColors.PrimaryTeal;
 
             await UpdatePreviewAsync();
             AutoResetRotation();
+
+            MessageBox.Show(
+                $"Imported {modal.InsertedCount} Serial / PSID rows for '{modal.SelectedModelName}' from '{modal.ImportedFileName}'." +
+                (modal.SkippedCount > 0 ? $"\nSkipped duplicates: {modal.SkippedCount}" : ""),
+                "Import Successful",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Information);
             FocusScanSerial();
         }
 
-        private SerialPsidItem? GetSelectedImportedItem()
+        private MasterSerialItem? GetSelectedMasterSerial()
         {
-            if (!_hasImportedData || _importedItems.Count == 0)
+            if (!_hasMasterSerials || dgvLabelTable.SelectedRows.Count == 0)
                 return null;
 
-            int index = dgvLabelTable.SelectedRows.Count > 0 ? dgvLabelTable.SelectedRows[0].Index : 0;
-            if (index < 0 || index >= _importedItems.Count)
-                index = 0;
+            int index = dgvLabelTable.SelectedRows[0].Index;
+            if (index < 0 || index >= _masterSerials.Count)
+                return null;
 
-            return _importedItems[index];
+            return _masterSerials[index];
         }
 
-        private static int ParseSerialNumber(string serialText, int fallbackSerial)
+        private async Task ApplyScannedSerialAsync(bool showErrorPopup = false)
         {
-            if (int.TryParse(serialText, out int direct))
+            string scannedSerial = txtScanSerial.Text.Trim();
+            var master = SelectedMasterItem;
+
+            if (string.IsNullOrWhiteSpace(scannedSerial))
+            {
+                ClearTableSelection();
+                if (master == null)
+                {
+                    lblTableStatus.Text = "Select a Master model or click Import";
+                    lblTableStatus.ForeColor = AppInfo.BrandColors.LightGray;
+                }
+                else if (_hasMasterSerials)
+                {
+                    lblTableStatus.Text = $"{_masterSerials.Count} pending rows for {master.ModelName}";
+                    lblTableStatus.ForeColor = AppInfo.BrandColors.PrimaryTeal;
+                }
+                else if (Database.HasAnyMasterSerials(master.Id))
+                {
+                    lblTableStatus.Text = $"All imported serials printed for {master.ModelName}";
+                    lblTableStatus.ForeColor = AppInfo.BrandColors.PrimaryTeal;
+                }
+                else
+                {
+                    lblTableStatus.Text = $"No Serial/PSID imported for {master.ModelName} yet";
+                    lblTableStatus.ForeColor = AppInfo.BrandColors.LightGray;
+                }
+
+                await UpdatePreviewAsync();
+                AutoResetRotation();
+                return;
+            }
+
+            if (master != null && Database.HasAnyMasterSerials(master.Id))
+            {
+                var dbRecord = Database.FindMasterSerial(master.Id, scannedSerial);
+                if (dbRecord != null && dbRecord.IsPrinted)
+                {
+                    ClearTableSelection();
+                    lblTableStatus.Text = $"Duplicate! Serial '{dbRecord.SerialNo}' already printed";
+                    lblTableStatus.ForeColor = Color.DarkRed;
+
+                    if (showErrorPopup)
+                    {
+                        MessageBox.Show(
+                            $"Duplicate Scan!\n\nSerial '{dbRecord.SerialNo}' (PSID: {dbRecord.Psid}) has already been printed for '{master.ModelName}'.\nDuplicate printing is not allowed.",
+                            "Duplicate Serial Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        txtScanSerial.Clear();
+                        FocusScanSerial();
+                        return;
+                    }
+                }
+                else if (dbRecord != null)
+                {
+                    int matchIndex = _masterSerials.FindIndex(item => item.Id == dbRecord.Id);
+                    if (matchIndex >= 0)
+                    {
+                        _suppressSelectionPreview = true;
+                        dgvLabelTable.ClearSelection();
+                        dgvLabelTable.Rows[matchIndex].Selected = true;
+                        dgvLabelTable.FirstDisplayedScrollingRowIndex = matchIndex;
+                        _suppressSelectionPreview = false;
+
+                        lblTableStatus.Text = $"Matched Row {matchIndex + 1}: {dbRecord.SerialNo}";
+                        lblTableStatus.ForeColor = AppInfo.BrandColors.PrimaryTeal;
+                    }
+                }
+                else
+                {
+                    ClearTableSelection();
+                    lblTableStatus.Text = $"Serial '{scannedSerial}' not found in {master.ModelName} list";
+                    lblTableStatus.ForeColor = Color.FromArgb(180, 83, 9);
+
+                    if (showErrorPopup)
+                    {
+                        MessageBox.Show(
+                            $"Serial '{scannedSerial}' is not found in '{master.ModelName}' list.",
+                            "Serial Not Found", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        FocusScanSerial();
+                    }
+                }
+            }
+            else if (SelectedDesignId > 0)
+            {
+                long serial = ParseSerialNumber(scannedSerial, 0);
+                if (serial > 0 && Database.IsSerialPrintedInLogs(SelectedDesignId, serial))
+                {
+                    lblTableStatus.Text = $"Duplicate! Serial '{scannedSerial}' already printed";
+                    lblTableStatus.ForeColor = Color.DarkRed;
+
+                    if (showErrorPopup)
+                    {
+                        MessageBox.Show(
+                            $"Duplicate Scan!\n\nSerial '{scannedSerial}' has already been printed for this design.",
+                            "Duplicate Serial Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        txtScanSerial.Clear();
+                        FocusScanSerial();
+                        return;
+                    }
+                }
+            }
+
+            await UpdatePreviewAsync();
+            AutoResetRotation();
+        }
+
+        private static long ParseSerialNumber(string serialText, long fallbackSerial)
+        {
+            if (long.TryParse(serialText, out long direct))
                 return direct;
 
             var digits = new string(serialText.Where(char.IsDigit).ToArray());
-            if (!string.IsNullOrEmpty(digits) && int.TryParse(digits, out int extracted))
+            if (!string.IsNullOrEmpty(digits) && long.TryParse(digits, out long extracted))
                 return extracted;
 
             return fallbackSerial;
-        }
-
-        private static void PopulateSampleRows(DataGridView grid)
-        {
-            grid.Rows.Add("1", "0001", "PSID-1001");
-            grid.Rows.Add("2", "0002", "PSID-1002");
-            grid.Rows.Add("3", "0003", "PSID-1003");
-            grid.Rows.Add("4", "0004", "PSID-1004");
-            grid.Rows.Add("5", "0005", "PSID-1005");
         }
     }
 }

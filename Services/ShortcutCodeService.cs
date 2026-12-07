@@ -56,7 +56,7 @@ namespace LabelPrinterApp.Services
         /// <param name="slNo">Optional Sl No. value for {SL_NO} replacement</param>
         /// <param name="masterItem">Optional MasterItem for master fields replacement</param>
         /// <returns>PRN content with all shortcut codes replaced</returns>
-        public static string ReplaceShortcutCodes(string prnContent, int serialNumber, DateTime? customDateTime = null, string? customText = null, string? customText2 = null, string? serialOverride = null, string? psid = null, string? slNo = null, MasterItem? masterItem = null)
+        public static string ReplaceShortcutCodes(string prnContent, long serialNumber, DateTime? customDateTime = null, string? customText = null, string? customText2 = null, string? serialOverride = null, string? psid = null, string? slNo = null, MasterItem? masterItem = null)
         {
             if (string.IsNullOrEmpty(prnContent))
                 return prnContent;

@@ -19,11 +19,12 @@ namespace LabelPrinterApp.UI
         public DashboardForm(string username = "")
         {
             Text = string.IsNullOrWhiteSpace(username) 
-                ? "Label Printer - Dashboard - Siddharth Grease & Lubes Pvt. Ltd." 
-                : $"Label Printer - Dashboard - Siddharth Grease & Lubes Pvt. Ltd. (Logged in as: {username})";
+                ? "Label Printer - Dashboard - Fortune Marketting Pvt. Ltd." 
+                : $"Label Printer - Dashboard - Fortune Marketting Pvt. Ltd. (Logged in as: {username})";
             Width = 1200; Height = 800;
             StartPosition = FormStartPosition.CenterScreen;
             MinimumSize = new System.Drawing.Size(1000, 600);
+            WindowState = FormWindowState.Maximized;
 
             tabs.Dock = DockStyle.Fill;
             tabs.Padding = new System.Drawing.Point(10, 5);
@@ -72,6 +73,10 @@ namespace LabelPrinterApp.UI
                 else if (tabs.SelectedTab == tpMaster)
                 {
                     masterForm.RefreshMasterList();
+                }
+                else if (tabs.SelectedTab == tpReports)
+                {
+                    reportsForm.RefreshLogs();
                 }
             };
 

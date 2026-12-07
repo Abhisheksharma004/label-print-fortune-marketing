@@ -38,7 +38,7 @@ namespace LabelPrinterApp.UI
         public ImportSerialModal(int? preselectedMasterId = null)
         {
             Text = "Import Serial / PSID Data";
-            Width = 500;
+            Width = 540;
             Height = 310;
             StartPosition = FormStartPosition.CenterParent;
             FormBorderStyle = FormBorderStyle.FixedDialog;
@@ -139,7 +139,7 @@ namespace LabelPrinterApp.UI
 
             chkReplaceExisting = new CheckBox
             {
-                Text = "Replace existing Serial / PSID list for this model (unchecked = skip duplicates & append)",
+                Text = "Replace existing Serial / PSID list for this model",
                 AutoSize = true,
                 ForeColor = AppInfo.BrandColors.DarkText,
                 Margin = new Padding(2, 8, 2, 4)
@@ -204,17 +204,7 @@ namespace LabelPrinterApp.UI
             footer.Controls.Add(btnCancel);
             footer.Controls.Add(footerSpacer);
             footer.Controls.Add(btnImportSave);
-
-            // Reorder right-docked buttons so Import & Save is at far right
-            footer.Controls.Clear();
-            footer.Controls.Add(btnCancel);
-            footer.Controls.Add(footerSpacer);
-            footer.Controls.Add(btnImportSave);
             footer.Controls.Add(footerTopLine);
-
-            // Wait: in WinForms Dock.Right stacks right-to-left in reverse add order -> add btnImportSave first?
-            // No, last added docks closest to outer edge; let's add btnCancel, spacer, btnImportSave? That puts btnImportSave on far right!
-            // Actually let's verify: last-added btnImportSave docks to far right edge, spacer left of it, btnCancel left of spacer.
             AcceptButton = btnImportSave;
             CancelButton = btnCancel;
 

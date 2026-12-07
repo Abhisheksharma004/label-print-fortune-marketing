@@ -76,7 +76,7 @@ namespace LabelPrinterApp.Services
                         
                         // Format specific columns
                         var columnName = dataTable.Columns[col].ColumnName;
-                        if (columnName == "PrintedAt" && value != null)
+                        if ((columnName == "PrintedAt" || columnName == "ImportedAt") && value != null)
                         {
                             if (DateTime.TryParse(value.ToString(), out DateTime dateTime))
                             {
@@ -88,11 +88,11 @@ namespace LabelPrinterApp.Services
                                 cell.Value = value.ToString();
                             }
                         }
-                        else if (columnName == "Serial" || columnName == "LogId" || columnName == "DesignId")
+                        else if (columnName == "Serial" || columnName == "LogId" || columnName == "DesignId" || columnName == "Id")
                         {
-                            if (int.TryParse(value?.ToString(), out int intValue))
+                            if (long.TryParse(value?.ToString(), out long numValue))
                             {
-                                cell.Value = intValue;
+                                cell.Value = numValue;
                                 cell.Style.HorizontalAlignment = ExcelHorizontalAlignment.Center;
                             }
                             else
@@ -163,8 +163,11 @@ namespace LabelPrinterApp.Services
             {
                 "LogId" => "Log ID",
                 "DesignName" => "Design Name",
+                "ModelName" => "Model Name",
                 "Serial" => "Serial Number",
+                "SerialNo" => "Serial No.",
                 "PrintedAt" => "Printed At",
+                "ImportedAt" => "Imported At",
                 "DesignId" => "Design ID",
                 "PrintType" => "Print Type",
                 _ => columnName
@@ -180,7 +183,7 @@ namespace LabelPrinterApp.Services
         /// <param name="fromDate">Applied from date filter</param>
         /// <param name="toDate">Applied to date filter</param>
         /// <returns>Full path of the created Excel file, or null if cancelled/failed</returns>
-        public static string? ExportPrintReportsWithStats(DataTable dataTable, string? designFilter = null, int? serialFilter = null, DateTime? fromDate = null, DateTime? toDate = null)
+        public static string? ExportPrintReportsWithStats(DataTable dataTable, string? designFilter = null, string? serialFilter = null, DateTime? fromDate = null, DateTime? toDate = null)
         {
             if (dataTable == null || dataTable.Rows.Count == 0)
             {
@@ -194,8 +197,8 @@ namespace LabelPrinterApp.Services
                 var fileName = "PrintReports";
                 if (!string.IsNullOrWhiteSpace(designFilter))
                     fileName += $"_Design-{designFilter.Replace(" ", "_")}";
-                if (serialFilter.HasValue)
-                    fileName += $"_Serial-{serialFilter}";
+                if (!string.IsNullOrWhiteSpace(serialFilter))
+                    fileName += $"_Serial-{serialFilter.Trim()}";
                 if (fromDate.HasValue && toDate.HasValue)
                     fileName += $"_From-{fromDate.Value:yyyyMMdd}_To-{toDate.Value:yyyyMMdd}";
                 fileName += $"_{DateTime.Now:yyyyMMdd_HHmmss}";
@@ -286,7 +289,7 @@ namespace LabelPrinterApp.Services
             worksheet.Cells.AutoFitColumns();
         }
 
-        private static void CreateStatisticsSheet(ExcelWorksheet worksheet, DataTable dataTable, string? designFilter, int? serialFilter, DateTime? fromDate, DateTime? toDate)
+        private static void CreateStatisticsSheet(ExcelWorksheet worksheet, DataTable dataTable, string? designFilter, string? serialFilter, DateTime? fromDate, DateTime? toDate)
         {
             int row = 1;
 
@@ -303,7 +306,7 @@ namespace LabelPrinterApp.Services
             
             worksheet.Cells[row, 1].Value = $"Design Filter: {designFilter ?? "None"}";
             row++;
-            worksheet.Cells[row, 1].Value = $"Serial Filter: {(serialFilter?.ToString() ?? "None")}";
+            worksheet.Cells[row, 1].Value = $"Serial Filter: {(string.IsNullOrWhiteSpace(serialFilter) ? "None" : serialFilter)}";
             row++;
             
             // Date filter information

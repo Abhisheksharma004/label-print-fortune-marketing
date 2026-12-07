@@ -45,6 +45,7 @@ namespace LabelPrinterApp.Services
                     is_reprint INTEGER DEFAULT 0,
                     custom_text TEXT,
                     custom_text2 TEXT,
+                    master_item_id INTEGER,
                     FOREIGN KEY (design_id) REFERENCES designs(id)
                 );
                 CREATE TABLE IF NOT EXISTS master_items (
@@ -104,6 +105,17 @@ namespace LabelPrinterApp.Services
                 var alterCmd2 = conn.CreateCommand();
                 alterCmd2.CommandText = "ALTER TABLE print_logs ADD COLUMN custom_text2 TEXT;";
                 alterCmd2.ExecuteNonQuery();
+            }
+            catch (SqliteException)
+            {
+                // Column already exists, ignore the error
+            }
+
+            try
+            {
+                var alterCmd3 = conn.CreateCommand();
+                alterCmd3.CommandText = "ALTER TABLE print_logs ADD COLUMN master_item_id INTEGER;";
+                alterCmd3.ExecuteNonQuery();
             }
             catch (SqliteException)
             {
@@ -259,7 +271,7 @@ namespace LabelPrinterApp.Services
             return (4.0, 6.0, 8);
         }
 
-        public static int GetLastPrintedSerial(int designId)
+        public static long GetLastPrintedSerial(int designId)
         {
             using var conn = new SqliteConnection(ConnectionString);
             conn.Open();
@@ -268,25 +280,26 @@ namespace LabelPrinterApp.Services
             cmd.Parameters.AddWithValue("@id", designId);
             var res = cmd.ExecuteScalar();
             if (res == DBNull.Value || res == null) return 0;
-            return Convert.ToInt32(res);
+            return Convert.ToInt64(res);
         }
 
-        public static void LogPrintedSerial(int designId, int serial, bool isReprint = false, string? customText = null, string? customText2 = null)
+        public static void LogPrintedSerial(int designId, long serial, bool isReprint = false, string? customText = null, string? customText2 = null, int? masterItemId = null)
         {
             using var conn = new SqliteConnection(ConnectionString);
             conn.Open();
             using var cmd = conn.CreateCommand();
-            cmd.CommandText = "INSERT INTO print_logs (design_id, serial_number, printed_at, is_reprint, custom_text, custom_text2) VALUES (@d,@s,@t,@r,@ct1,@ct2);";
+            cmd.CommandText = "INSERT INTO print_logs (design_id, serial_number, printed_at, is_reprint, custom_text, custom_text2, master_item_id) VALUES (@d,@s,@t,@r,@ct1,@ct2,@mid);";
             cmd.Parameters.AddWithValue("@d", designId);
             cmd.Parameters.AddWithValue("@s", serial);
             cmd.Parameters.AddWithValue("@t", DateTime.UtcNow.ToString("o"));
             cmd.Parameters.AddWithValue("@r", isReprint ? 1 : 0);
             cmd.Parameters.AddWithValue("@ct1", (object?)customText ?? DBNull.Value);
             cmd.Parameters.AddWithValue("@ct2", (object?)customText2 ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("@mid", (object?)masterItemId ?? DBNull.Value);
             cmd.ExecuteNonQuery();
         }
 
-        public static (string? customText, string? customText2) GetCustomTextForPrintLog(int designId, int serialNumber)
+        public static (string? customText, string? customText2) GetCustomTextForPrintLog(int designId, long serialNumber)
         {
             using var conn = new SqliteConnection(ConnectionString);
             conn.Open();
@@ -511,16 +524,21 @@ namespace LabelPrinterApp.Services
             cmd.ExecuteNonQuery();
         }
 
-        public static List<MasterSerialItem> GetMasterSerials(int masterItemId)
+        public static List<MasterSerialItem> GetMasterSerials(int masterItemId, bool onlyPending = false)
         {
             var list = new List<MasterSerialItem>();
             using var conn = new SqliteConnection(ConnectionString);
             conn.Open();
             using var cmd = conn.CreateCommand();
-            cmd.CommandText = @"SELECT id, master_item_id, serial_no, COALESCE(psid, ''), COALESCE(is_printed, 0), created_at
-                                FROM master_serials
-                                WHERE master_item_id = @mid
-                                ORDER BY id ASC;";
+            var sql = @"SELECT id, master_item_id, serial_no, COALESCE(psid, ''), COALESCE(is_printed, 0), created_at
+                        FROM master_serials
+                        WHERE master_item_id = @mid ";
+            if (onlyPending)
+            {
+                sql += " AND COALESCE(is_printed, 0) = 0 ";
+            }
+            sql += " ORDER BY id ASC;";
+            cmd.CommandText = sql;
             cmd.Parameters.AddWithValue("@mid", masterItemId);
 
             using var r = cmd.ExecuteReader();
@@ -537,6 +555,55 @@ namespace LabelPrinterApp.Services
                 });
             }
             return list;
+        }
+
+        public static MasterSerialItem? FindMasterSerial(int masterItemId, string serialNo)
+        {
+            using var conn = new SqliteConnection(ConnectionString);
+            conn.Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = @"SELECT id, master_item_id, serial_no, COALESCE(psid, ''), COALESCE(is_printed, 0), created_at
+                                FROM master_serials
+                                WHERE master_item_id = @mid AND LOWER(TRIM(serial_no)) = LOWER(TRIM(@sn))
+                                LIMIT 1;";
+            cmd.Parameters.AddWithValue("@mid", masterItemId);
+            cmd.Parameters.AddWithValue("@sn", serialNo ?? string.Empty);
+
+            using var r = cmd.ExecuteReader();
+            if (r.Read())
+            {
+                return new MasterSerialItem
+                {
+                    Id = r.GetInt32(0),
+                    MasterItemId = r.GetInt32(1),
+                    SerialNo = r.GetString(2),
+                    Psid = r.GetString(3),
+                    IsPrinted = r.GetInt32(4) == 1,
+                    CreatedAt = DateTime.Parse(r.GetString(5))
+                };
+            }
+            return null;
+        }
+
+        public static bool HasAnyMasterSerials(int masterItemId)
+        {
+            using var conn = new SqliteConnection(ConnectionString);
+            conn.Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "SELECT COUNT(1) FROM master_serials WHERE master_item_id = @mid;";
+            cmd.Parameters.AddWithValue("@mid", masterItemId);
+            return Convert.ToInt32(cmd.ExecuteScalar()) > 0;
+        }
+
+        public static bool IsSerialPrintedInLogs(int designId, long serialNumber)
+        {
+            using var conn = new SqliteConnection(ConnectionString);
+            conn.Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "SELECT COUNT(1) FROM print_logs WHERE design_id = @d AND serial_number = @s;";
+            cmd.Parameters.AddWithValue("@d", designId);
+            cmd.Parameters.AddWithValue("@s", serialNumber);
+            return Convert.ToInt32(cmd.ExecuteScalar()) > 0;
         }
 
         public static (int inserted, int skipped) SaveMasterSerials(int masterItemId, IEnumerable<SerialPsidItem> items, bool replaceExisting = false)
@@ -607,45 +674,140 @@ namespace LabelPrinterApp.Services
             cmd.ExecuteNonQuery();
         }
 
-        public static DataTable GetPrintLogs(string? designFilter = null, int? serialFilter = null, DateTime? fromDate = null, DateTime? toDate = null)
+        public static DataTable GetPrintLogs(string? designFilter = null, string? serialFilter = null, DateTime? fromDate = null, DateTime? toDate = null)
         {
             using var conn = new SqliteConnection(ConnectionString);
             conn.Open();
-            var sql = @"SELECT l.id as LogId, d.name as DesignName, l.serial_number as Serial, 
+            var sql = @"SELECT l.id as LogId, d.name as DesignName, COALESCE(m.model_name, '') as ModelName,
+                        l.serial_number as Serial,
                         COALESCE(l.custom_text, '') as CustomText, COALESCE(l.custom_text2, '') as CustomText2,
                         l.printed_at as PrintedAt, CASE WHEN l.is_reprint = 1 THEN 'Reprint' ELSE 'Original' END as PrintType,
-                        d.id as DesignId
+                        d.id as DesignId, l.master_item_id as MasterItemId
                         FROM print_logs l
                         JOIN designs d ON l.design_id = d.id
+                        LEFT JOIN master_items m ON l.master_item_id = m.id
                         WHERE 1=1 ";
             using var cmd = conn.CreateCommand();
             if (!string.IsNullOrWhiteSpace(designFilter))
             {
-                sql += " AND d.name LIKE @df ";
-                cmd.Parameters.AddWithValue("@df", $"%{designFilter}%");
+                sql += " AND (d.name LIKE @df OR COALESCE(m.model_name, '') LIKE @df) ";
+                cmd.Parameters.AddWithValue("@df", $"%{designFilter.Trim()}%");
             }
-            if (serialFilter.HasValue)
+            if (!string.IsNullOrWhiteSpace(serialFilter))
             {
-                sql += " AND l.serial_number = @sf ";
-                cmd.Parameters.AddWithValue("@sf", serialFilter.Value);
+                sql += " AND CAST(l.serial_number AS TEXT) LIKE @sf ";
+                cmd.Parameters.AddWithValue("@sf", $"%{serialFilter.Trim()}%");
             }
             if (fromDate.HasValue)
             {
+                var utcStart = DateTime.SpecifyKind(fromDate.Value.Date, DateTimeKind.Local).ToUniversalTime();
                 sql += " AND datetime(l.printed_at) >= datetime(@from) ";
-                cmd.Parameters.AddWithValue("@from", fromDate.Value.ToString("yyyy-MM-dd HH:mm:ss"));
+                cmd.Parameters.AddWithValue("@from", utcStart.ToString("yyyy-MM-dd HH:mm:ss"));
             }
             if (toDate.HasValue)
             {
-                // Add 23:59:59 to include the entire end date
-                var endOfDay = toDate.Value.Date.AddDays(1).AddSeconds(-1);
+                var utcEnd = DateTime.SpecifyKind(toDate.Value.Date.AddDays(1).AddSeconds(-1), DateTimeKind.Local).ToUniversalTime();
                 sql += " AND datetime(l.printed_at) <= datetime(@to) ";
-                cmd.Parameters.AddWithValue("@to", endOfDay.ToString("yyyy-MM-dd HH:mm:ss"));
+                cmd.Parameters.AddWithValue("@to", utcEnd.ToString("yyyy-MM-dd HH:mm:ss"));
             }
-            sql += " ORDER BY datetime(l.printed_at) DESC;";
+            sql += " ORDER BY datetime(l.printed_at) DESC, l.id DESC;";
             cmd.CommandText = sql;
             var dt = new DataTable();
+            dt.Columns.Add("LogId", typeof(long));
+            dt.Columns.Add("DesignName", typeof(string));
+            dt.Columns.Add("ModelName", typeof(string));
+            dt.Columns.Add("Serial", typeof(long));
+            dt.Columns.Add("CustomText", typeof(string));
+            dt.Columns.Add("CustomText2", typeof(string));
+            dt.Columns.Add("PrintedAt", typeof(string));
+            dt.Columns.Add("PrintType", typeof(string));
+            dt.Columns.Add("DesignId", typeof(int));
+            dt.Columns.Add("MasterItemId", typeof(int));
+
             using var reader = cmd.ExecuteReader();
-            dt.Load(reader);
+            while (reader.Read())
+            {
+                dt.Rows.Add(
+                    reader.GetInt64(0),
+                    reader.IsDBNull(1) ? string.Empty : reader.GetString(1),
+                    reader.IsDBNull(2) ? string.Empty : reader.GetString(2),
+                    reader.GetInt64(3),
+                    reader.IsDBNull(4) ? string.Empty : reader.GetString(4),
+                    reader.IsDBNull(5) ? string.Empty : reader.GetString(5),
+                    reader.IsDBNull(6) ? string.Empty : reader.GetString(6),
+                    reader.IsDBNull(7) ? string.Empty : reader.GetString(7),
+                    reader.GetInt32(8),
+                    reader.IsDBNull(9) ? DBNull.Value : reader.GetInt32(9)
+                );
+            }
+            return dt;
+        }
+
+        public static DataTable GetImportedSerialReport(int? masterItemId = null, string? searchText = null, string? statusFilter = null)
+        {
+            using var conn = new SqliteConnection(ConnectionString);
+            conn.Open();
+            var sql = @"SELECT ms.id as Id,
+                               m.model_name as ModelName,
+                               COALESCE(m.pn, '') as PN,
+                               COALESCE(m.company, '') as Company,
+                               ms.serial_no as SerialNo,
+                               COALESCE(ms.psid, '') as PSID,
+                               CASE WHEN ms.is_printed = 1 THEN 'Printed' ELSE 'Pending' END as Status,
+                               ms.created_at as ImportedAt
+                        FROM master_serials ms
+                        JOIN master_items m ON ms.master_item_id = m.id
+                        WHERE 1=1 ";
+            using var cmd = conn.CreateCommand();
+            if (masterItemId.HasValue)
+            {
+                sql += " AND ms.master_item_id = @mid ";
+                cmd.Parameters.AddWithValue("@mid", masterItemId.Value);
+            }
+            if (!string.IsNullOrWhiteSpace(searchText))
+            {
+                sql += @" AND (ms.serial_no LIKE @q
+                            OR COALESCE(ms.psid, '') LIKE @q
+                            OR m.model_name LIKE @q
+                            OR COALESCE(m.pn, '') LIKE @q
+                            OR COALESCE(m.company, '') LIKE @q) ";
+                cmd.Parameters.AddWithValue("@q", $"%{searchText.Trim()}%");
+            }
+            if (string.Equals(statusFilter, "Printed", StringComparison.OrdinalIgnoreCase))
+            {
+                sql += " AND COALESCE(ms.is_printed, 0) = 1 ";
+            }
+            else if (string.Equals(statusFilter, "Pending", StringComparison.OrdinalIgnoreCase))
+            {
+                sql += " AND COALESCE(ms.is_printed, 0) = 0 ";
+            }
+
+            sql += " ORDER BY m.model_name ASC, ms.id ASC;";
+            cmd.CommandText = sql;
+            var dt = new DataTable();
+            dt.Columns.Add("Id", typeof(long));
+            dt.Columns.Add("ModelName", typeof(string));
+            dt.Columns.Add("PN", typeof(string));
+            dt.Columns.Add("Company", typeof(string));
+            dt.Columns.Add("SerialNo", typeof(string));
+            dt.Columns.Add("PSID", typeof(string));
+            dt.Columns.Add("Status", typeof(string));
+            dt.Columns.Add("ImportedAt", typeof(string));
+
+            using var reader = cmd.ExecuteReader();
+            while (reader.Read())
+            {
+                dt.Rows.Add(
+                    reader.GetInt64(0),
+                    reader.IsDBNull(1) ? string.Empty : reader.GetString(1),
+                    reader.IsDBNull(2) ? string.Empty : reader.GetString(2),
+                    reader.IsDBNull(3) ? string.Empty : reader.GetString(3),
+                    reader.IsDBNull(4) ? string.Empty : reader.GetString(4),
+                    reader.IsDBNull(5) ? string.Empty : reader.GetString(5),
+                    reader.IsDBNull(6) ? string.Empty : reader.GetString(6),
+                    reader.IsDBNull(7) ? string.Empty : reader.GetString(7)
+                );
+            }
             return dt;
         }
     }
