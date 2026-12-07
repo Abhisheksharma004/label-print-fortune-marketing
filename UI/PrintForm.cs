@@ -192,7 +192,7 @@ namespace LabelPrinterApp.UI
             var leftHeader = CreateCardHeader("Print Settings");
             
             // Add Viros logo to bottom left corner with preserved aspect ratio
-            var logoPictureBox = LogoService.CreateLogoPictureBox(135, 70, 12, 8);
+            var logoPictureBox = LogoService.CreateLogoPictureBox(245, 68, 12, 8);
             logoPictureBox.SizeMode = PictureBoxSizeMode.Zoom;
             logoPictureBox.Cursor = Cursors.Hand;
             

@@ -9,84 +9,72 @@ namespace LabelPrinterApp.Services
     public static class LogoService
     {
         private static Image? _cachedLogo;
+        private static Icon? _cachedIcon;
         
         // Method to clear cache for testing
         public static void ClearCache()
         {
             _cachedLogo?.Dispose();
             _cachedLogo = null;
+            _cachedIcon?.Dispose();
+            _cachedIcon = null;
         }
         
         public static Image GetLogo()
         {
             if (_cachedLogo != null) return _cachedLogo;
-            
+
+            string[] candidateFileNames = { "viros_logo_main.png", "viros_logo_main.jpg" };
+
             try
             {
-                // First try to load from embedded resources
+                // First try to load from embedded resources (.png preferred)
                 var assembly = Assembly.GetExecutingAssembly();
-                var resourceNames = assembly.GetManifestResourceNames();
-                System.Diagnostics.Debug.WriteLine($"Available embedded resources: {string.Join(", ", resourceNames)}");
-                
-                var resourceName = "LabelPrinterApp.Resources.viros_logo_main.jpg";
-                System.Diagnostics.Debug.WriteLine($"Looking for resource: {resourceName}");
-                
-                using (var stream = assembly.GetManifestResourceStream(resourceName))
+                foreach (var fileName in candidateFileNames)
                 {
+                    var resourceName = $"LabelPrinterApp.Resources.{fileName}";
+                    using var stream = assembly.GetManifestResourceStream(resourceName);
                     if (stream != null)
                     {
                         _cachedLogo = Image.FromStream(stream);
-                        System.Diagnostics.Debug.WriteLine("Logo loaded from embedded resources");
                         return _cachedLogo;
                     }
                 }
-                System.Diagnostics.Debug.WriteLine("Embedded resource not found");
             }
             catch (Exception ex)
             {
                 System.Diagnostics.Debug.WriteLine($"Embedded resource failed: {ex.Message}");
-                // Embedded resource failed, try file system
             }
-            
+
             try
             {
-                // Try to load from file system
+                // Try to load from file system (.png preferred)
                 var exePath = Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location);
-                if (!string.IsNullOrEmpty(exePath))
+                foreach (var fileName in candidateFileNames)
                 {
-                    var logoPath = Path.Combine(exePath, "Resources", "viros_logo_main.jpg");
-                    System.Diagnostics.Debug.WriteLine($"Trying to load from: {logoPath}");
-                    
-                    if (File.Exists(logoPath))
+                    if (!string.IsNullOrEmpty(exePath))
                     {
-                        _cachedLogo = Image.FromFile(logoPath);
-                        System.Diagnostics.Debug.WriteLine("Logo loaded from file system");
+                        var logoPath = Path.Combine(exePath, "Resources", fileName);
+                        if (File.Exists(logoPath))
+                        {
+                            _cachedLogo = Image.FromFile(logoPath);
+                            return _cachedLogo;
+                        }
+                    }
+
+                    var altLogoPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "..", "..", "..", "Resources", fileName);
+                    if (File.Exists(altLogoPath))
+                    {
+                        _cachedLogo = Image.FromFile(altLogoPath);
                         return _cachedLogo;
                     }
-                    else
-                    {
-                        System.Diagnostics.Debug.WriteLine("File does not exist");
-                    }
-                }
-                
-                // Try alternative path (during development)
-                var altLogoPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "..", "..", "..", "Resources", "viros_logo_main.jpg");
-                System.Diagnostics.Debug.WriteLine($"Trying alternative path: {altLogoPath}");
-                if (File.Exists(altLogoPath))
-                {
-                    _cachedLogo = Image.FromFile(altLogoPath);
-                    System.Diagnostics.Debug.WriteLine("Logo loaded from alternative path");
-                    return _cachedLogo;
                 }
             }
             catch (Exception ex)
             {
                 System.Diagnostics.Debug.WriteLine($"File system loading failed: {ex.Message}");
-                // File system loading failed
             }
-            
-            // Fallback: Create enhanced Viros logo
-            System.Diagnostics.Debug.WriteLine("Using enhanced fallback logo");
+
             return CreateFallbackLogo();
         }
         
@@ -94,13 +82,22 @@ namespace LabelPrinterApp.Services
         {
             var originalLogo = GetLogo();
             var resized = new Bitmap(width, height);
-            
+
+            float scale = Math.Min((float)width / originalLogo.Width, (float)height / originalLogo.Height);
+            int drawW = Math.Max(1, (int)Math.Round(originalLogo.Width * scale));
+            int drawH = Math.Max(1, (int)Math.Round(originalLogo.Height * scale));
+            int offsetX = (width - drawW) / 2;
+            int offsetY = (height - drawH) / 2;
+
             using (var graphics = Graphics.FromImage(resized))
             {
+                graphics.Clear(Color.Transparent);
                 graphics.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
-                graphics.DrawImage(originalLogo, 0, 0, width, height);
+                graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.HighQuality;
+                graphics.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
+                graphics.DrawImage(originalLogo, offsetX, offsetY, drawW, drawH);
             }
-            
+
             return resized;
         }
         
@@ -188,7 +185,7 @@ namespace LabelPrinterApp.Services
             var pictureBox = new PictureBox
             {
                 Image = GetResizedLogo(width, height),
-                SizeMode = PictureBoxSizeMode.StretchImage,
+                SizeMode = PictureBoxSizeMode.Zoom,
                 Width = width,
                 Height = height,
                 Left = left,
@@ -197,6 +194,53 @@ namespace LabelPrinterApp.Services
             };
             
             return pictureBox;
+        }
+
+        public static Icon? GetAppIcon()
+        {
+            if (_cachedIcon != null) return _cachedIcon;
+
+            try
+            {
+                var assembly = Assembly.GetExecutingAssembly();
+                using var stream = assembly.GetManifestResourceStream("LabelPrinterApp.Resources.app.ico");
+                if (stream != null)
+                {
+                    _cachedIcon = new Icon(stream);
+                    return _cachedIcon;
+                }
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"Embedded app icon failed: {ex.Message}");
+            }
+
+            try
+            {
+                var exePath = Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location);
+                if (!string.IsNullOrEmpty(exePath))
+                {
+                    var icoPath = Path.Combine(exePath, "Resources", "app.ico");
+                    if (File.Exists(icoPath))
+                    {
+                        _cachedIcon = new Icon(icoPath);
+                        return _cachedIcon;
+                    }
+                }
+
+                var associated = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+                if (associated != null)
+                {
+                    _cachedIcon = associated;
+                    return _cachedIcon;
+                }
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"Fallback app icon failed: {ex.Message}");
+            }
+
+            return null;
         }
     }
 }

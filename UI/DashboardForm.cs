@@ -25,6 +25,8 @@ namespace LabelPrinterApp.UI
             StartPosition = FormStartPosition.CenterScreen;
             MinimumSize = new System.Drawing.Size(1000, 600);
             WindowState = FormWindowState.Maximized;
+            var appIcon = LabelPrinterApp.Services.LogoService.GetAppIcon();
+            if (appIcon != null) Icon = appIcon;
 
             tabs.Dock = DockStyle.Fill;
             tabs.Padding = new System.Drawing.Point(10, 5);

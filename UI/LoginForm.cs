@@ -18,6 +18,8 @@ namespace LabelPrinterApp.UI
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
             MinimizeBox = false;
+            var appIcon = LogoService.GetAppIcon();
+            if (appIcon != null) Icon = appIcon;
 
             var lblU = new Label { Left = 20, Top = 25, Width = 70, Text = "Username" };
             var lblP = new Label { Left = 20, Top = 65, Width = 70, Text = "Password" };

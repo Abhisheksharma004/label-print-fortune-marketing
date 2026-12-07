@@ -109,7 +109,7 @@ namespace LabelPrinterApp.UI
             formTable.SetColumnSpan(buttonRow, 2);
             formTable.Controls.Add(buttonRow, 0, 9);
 
-            var logoPictureBox = LogoService.CreateLogoPictureBox(135, 70, 12, 8);
+            var logoPictureBox = LogoService.CreateLogoPictureBox(245, 68, 12, 8);
             logoPictureBox.SizeMode = PictureBoxSizeMode.Zoom;
             var logoPanel = new Panel
             {
